@@ -30,12 +30,19 @@ else
 fi
 
 # --- Build ------------------------------------------------------
-echo "=== Building harness ==="
-chmod +x build.sh
-if [[ "$TARGET" == "browser" ]]; then
-  ./build.sh
-else
-  SKIP_WASM=1 ./build.sh
+if [[ "${BENCH_SKIP_BUILD:-0}" != "1" ]]; then
+  echo "=== Building harness ==="
+  chmod +x build.sh
+  if [[ "$TARGET" == "browser" ]]; then
+    ./build.sh
+  else
+    SKIP_WASM=1 ./build.sh
+  fi
+fi
+
+if [[ "${BENCH_BUILD_ONLY:-0}" == "1" ]]; then
+  echo "=== Build complete (skipping benchmark run) ==="
+  exit 0
 fi
 
 # --- Setup network ----------------------------------------------
