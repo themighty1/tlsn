@@ -23,9 +23,19 @@ on:
         options:
           - quick
           - precise
+      pr_number:
+        description: 'Optional PR number to post/update the sanity report on'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
 
 jobs:
   compare:
+    name: Performance sanity (non-blocking)
     runs-on: [self-hosted-ghr, size-l-x64]
     timeout-minutes: 300
 
@@ -125,17 +135,44 @@ jobs:
           if [ "${{ github.event.inputs.mode }}" = "precise" ]; then
             CONFIGS="bench bench_bandwidth_sweep bench_latency_sweep bench_download_sweep"
           fi
-          FAILED=0
+          REPORT=/tmp/benchmark-results/perf-report.md
+          cat > "$REPORT" <<'EOF'
+          <!-- perf-sanity-report -->
+          ## Performance sanity check
+
+          _No automatic failure: differences are shown for committer review._
+          EOF
+
           for target in native browser; do
-            echo "## ${target^} Benchmark Analysis" >> $GITHUB_STEP_SUMMARY
             for config in $CONFIGS; do
-              echo "### ${config}" >> $GITHUB_STEP_SUMMARY
               python3 ${{ github.workspace }}/_scripts/.github/workflows/regression-analyze.py \
                 /tmp/benchmark-results/commit1-${target}-${config}.csv \
                 /tmp/benchmark-results/commit2-${target}-${config}.csv \
-                --commit1 "${{ github.event.inputs.commit1 }} (${target}/${config})" \
-                --commit2 "${{ github.event.inputs.commit2 }} (${target}/${config})" || FAILED=1
+                --commit1 "${{ github.event.inputs.commit1 }}" \
+                --commit2 "${{ github.event.inputs.commit2 }}" \
+                --section "${target^} · ${config}" \
+                --report "$REPORT"
             done
-            echo "---" >> $GITHUB_STEP_SUMMARY
           done
-          exit $FAILED
+
+          cat "$REPORT" >> $GITHUB_STEP_SUMMARY
+
+      - name: Post report to PR
+        if: github.event.inputs.pr_number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.inputs.pr_number }}
+        run: |
+          REPORT=/tmp/benchmark-results/perf-report.md
+          BODY=$(cat "$REPORT")
+          COMMENT_ID=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            --paginate \
+            --jq '.[] | select(.body | contains("<!-- perf-sanity-report -->")) | .id' \
+            | tail -n1)
+          if [ -n "$COMMENT_ID" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${COMMENT_ID}" \
+              -f body="$BODY"
+          else
+            gh api -X POST "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+              -f body="$BODY"
+          fi
