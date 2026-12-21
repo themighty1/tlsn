@@ -51,6 +51,32 @@ env:
   PR_NUMBER: ${{ github.event.inputs.pr_number || github.event.pull_request.number || '' }}
 
 jobs:
+  report-preview:
+    name: Post compact report preview (synthetic)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Post synthetic report preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PR=${{ github.event.pull_request.number }}
+          BODY=$(cat .github/workflows/compact-report-preview.md)
+          COMMENT_ID=$(gh api "repos/${{ github.repository }}/issues/${PR}/comments" \
+            --paginate \
+            --jq '.[] | select(.body | contains("<!-- compact-report-preview -->")) | .id' \
+            | tail -n1)
+          if [ -n "$COMMENT_ID" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/${COMMENT_ID}" \
+              -f body="$BODY"
+          else
+            gh api -X POST "repos/${{ github.repository }}/issues/${PR}/comments" \
+              -f body="$BODY"
+          fi
+
   benchmark:
     name: Benchmark ${{ matrix.target }} TLS ${{ matrix.tls }} (same runner A/B)
     if: github.event_name == 'pull_request' || github.event.inputs.bench_type == 'none' || github.event.inputs.bench_type == ''
